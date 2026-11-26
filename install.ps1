@@ -2,6 +2,10 @@
 # Antigravity Environment One-Click Setup Script (Windows PowerShell)
 # ==============================================================================
 
+param(
+    [switch]$SkipPlugins
+)
+
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $OutputEncoding = [System.Text.Encoding]::UTF8
 
@@ -9,6 +13,7 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $targetGeminiDir = Join-Path $HOME ".gemini"
 $targetConfigDir = Join-Path $targetGeminiDir "config"
 $targetSkillsDir = Join-Path $targetConfigDir "skills"
+$targetPluginsDir = Join-Path $targetConfigDir "plugins"
 $targetScriptsDir = Join-Path $targetGeminiDir "scripts"
 
 $sourceGeminiMd = Join-Path $scriptDir "GEMINI.md"
@@ -16,6 +21,20 @@ $sourceSkillsDir = Join-Path $scriptDir "skills"
 $sourceScriptsDir = Join-Path $scriptDir "scripts"
 $sourceHooksJson = Join-Path $scriptDir "hooks.json"
 $sourceConfigTemplate = Join-Path $scriptDir "config.template.json"
+$sourcePluginsManifest = Join-Path $scriptDir "plugins.manifest.json"
+$sourcePluginsOverrides = Join-Path $scriptDir "plugins"
+
+function Get-NodeMajorVersion {
+    $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
+    if (-not $nodeCmd) { return $null }
+    try {
+        $verRaw = (& node -v 2>$null)
+        if ($verRaw -match '^v?(\d+)\.') {
+            return [int]$Matches[1]
+        }
+    } catch {}
+    return $null
+}
 
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host "  Starting Antigravity Environment Setup..." -ForegroundColor Cyan
@@ -24,7 +43,7 @@ Write-Host "  Target Config Directory: $targetConfigDir" -ForegroundColor Gray
 Write-Host "==========================================================" -ForegroundColor Cyan
 
 # 1. 대상 디렉터리 확인 및 생성
-$dirsToCreate = @($targetConfigDir, $targetSkillsDir, $targetScriptsDir)
+$dirsToCreate = @($targetConfigDir, $targetSkillsDir, $targetPluginsDir, $targetScriptsDir)
 foreach ($dir in $dirsToCreate) {
     if (-not (Test-Path $dir)) {
         Write-Host "[+] Creating directory: $dir" -ForegroundColor Yellow
@@ -145,7 +164,92 @@ if (Test-Path $sourceConfigTemplate) {
     }
 }
 
-# 7. Windows User PATH에 scripts 디렉터리 등록 (recycle 명령어 전역 활성화)
+# 7. 전역 플러그인 설치 및 점검 (plugins.manifest.json, 예: agy-fast)
+$nodeMajor = Get-NodeMajorVersion
+$hasGit = $null -ne (Get-Command git -ErrorAction SilentlyContinue)
+$pluginStatuses = @()
+
+if (Test-Path $sourcePluginsManifest) {
+    Write-Host "[+] Checking Antigravity global plugins from plugins.manifest.json..." -ForegroundColor Green
+    try {
+        $manifestObj = Get-Content $sourcePluginsManifest -Raw -Encoding UTF8 | ConvertFrom-Json
+        foreach ($plugin in $manifestObj.plugins) {
+            $pName = $plugin.name
+            $pDest = Join-Path $targetPluginsDir $pName
+            $pJson = Join-Path $pDest "plugin.json"
+            $minNode = if ($plugin.requires -and $plugin.requires.nodeMinMajor) { [int]$plugin.requires.nodeMinMajor } else { 0 }
+
+            if (Test-Path $pJson) {
+                $installedVer = "installed"
+                try {
+                    $pMeta = Get-Content $pJson -Raw -Encoding UTF8 | ConvertFrom-Json
+                    if ($pMeta.version) { $installedVer = "v$($pMeta.version)" }
+                } catch {}
+                Write-Host "    -> Plugin '$pName' already installed ($installedVer)." -ForegroundColor Cyan
+            } elseif ($SkipPlugins) {
+                Write-Host "    -> Skipping plugin '$pName' installation (-SkipPlugins specified)." -ForegroundColor Yellow
+            } elseif ($minNode -gt 0 -and ($null -eq $nodeMajor -or $nodeMajor -lt $minNode)) {
+                Write-Host "    -> [!] Cannot auto-install '$pName': requires Node.js >= $minNode." -ForegroundColor Yellow
+            } else {
+                Write-Host "    -> Installing plugin '$pName'..." -ForegroundColor Yellow
+                $installedNow = $false
+                if ($plugin.install -and $plugin.install.windowsPowershell) {
+                    try {
+                        Invoke-Expression $plugin.install.windowsPowershell
+                        if (Test-Path $pJson) { $installedNow = $true }
+                    } catch {
+                        Write-Host "    -> [!] Official installer failed for '$pName': $_" -ForegroundColor Yellow
+                    }
+                }
+                if (-not $installedNow -and $hasGit -and $plugin.repository) {
+                    try {
+                        Write-Host "    -> Falling back to git clone: $($plugin.repository)" -ForegroundColor Gray
+                        git clone $plugin.repository $pDest
+                        if (Test-Path $pJson) { $installedNow = $true }
+                    } catch {
+                        Write-Host "    -> [!] Git clone fallback failed for '$pName': $_" -ForegroundColor Yellow
+                    }
+                }
+                if ($installedNow) {
+                    Write-Host "    -> Plugin '$pName' installed successfully!" -ForegroundColor Green
+                } else {
+                    Write-Host "    -> [!] Plugin '$pName' could not be installed automatically. See Action Required below." -ForegroundColor Yellow
+                }
+            }
+
+            # 로컬 규칙 오버라이드(AGENTS.local.md) 복원
+            $overrideLocalRule = Join-Path (Join-Path $sourcePluginsOverrides $pName) "AGENTS.local.md"
+            if ((Test-Path $overrideLocalRule) -and (Test-Path $pDest)) {
+                $rulesDir = Join-Path $pDest "rules"
+                if (-not (Test-Path $rulesDir)) { New-Item -ItemType Directory -Path $rulesDir -Force | Out-Null }
+                $destLocalRule = Join-Path $rulesDir "AGENTS.local.md"
+                Copy-Item -Path $overrideLocalRule -Destination $destLocalRule -Force
+                Write-Host "    -> Restored custom rule override: $destLocalRule" -ForegroundColor Gray
+            }
+
+            $isInstalled = Test-Path $pJson
+            $curVer = ""
+            if ($isInstalled) {
+                try {
+                    $pMeta2 = Get-Content $pJson -Raw -Encoding UTF8 | ConvertFrom-Json
+                    if ($pMeta2.version) { $curVer = "v$($pMeta2.version)" }
+                } catch {}
+            }
+            $pluginStatuses += [PSCustomObject]@{
+                Name = $pName
+                Installed = $isInstalled
+                Version = $curVer
+                InstallCmd = if ($plugin.install) { $plugin.install.windowsPowershell } else { "" }
+                PostNote = $plugin.postInstallNote
+                MinNode = $minNode
+            }
+        }
+    } catch {
+        Write-Host "[!] Warning: Could not process plugins.manifest.json: $_" -ForegroundColor Yellow
+    }
+}
+
+# 8. Windows User PATH에 scripts 디렉터리 등록 (recycle 명령어 전역 활성화)
 try {
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
     $pathEntries = @()
@@ -163,7 +267,7 @@ try {
     Write-Host "[!] Notice: Could not update User PATH automatically: $_" -ForegroundColor Yellow
 }
 
-# 8. 설치 검증 및 필수 프로그램(ego-browser, Python, Node.js, Git) 점검
+# 9. 설치 검증 및 필수 프로그램(ego-browser, agy-fast, Python, Node.js, Git, ripgrep) 점검
 Write-Host ""
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host "  Deployment Summary & Prerequisite Check" -ForegroundColor Cyan
@@ -177,20 +281,28 @@ $installedHook = Test-Path (Join-Path $targetConfigDir "hooks.json")
 $installedConfig = Test-Path $targetConfigJson
 
 $hasPython = $null -ne (Get-Command python -ErrorAction SilentlyContinue)
-$hasGit = $null -ne (Get-Command git -ErrorAction SilentlyContinue)
-$hasNode = $null -ne (Get-Command node -ErrorAction SilentlyContinue)
+$hasNode = $null -ne $nodeMajor
+$nodeVersionStr = if ($hasNode) { (& node -v 2>$null) } else { "" }
+$nodeOk = $hasNode -and ($nodeMajor -ge 20)
 $hasEgoBrowser = $null -ne (Get-Command ego-browser -ErrorAction SilentlyContinue)
+$hasRg = $null -ne (Get-Command rg -ErrorAction SilentlyContinue)
 
 Write-Host "  - GEMINI.md Status  : $(if ($installedGeminiMd1 -and $installedGeminiMd2) { 'Installed [OK]' } else { 'Failed [X]' })" -ForegroundColor $(if ($installedGeminiMd1 -and $installedGeminiMd2) { 'Green' } else { 'Red' })
 Write-Host "  - Installed Skills  : $installedSkillsCount skills active" -ForegroundColor Green
 Write-Host "  - Installed Scripts : $installedScriptsCount scripts active ($targetScriptsDir)" -ForegroundColor Green
 Write-Host "  - Delete Guard Hook : $(if ($installedHook) { 'Active [OK]' } else { 'Not Installed [X]' })" -ForegroundColor $(if ($installedHook) { 'Green' } else { 'Red' })
 Write-Host "  - User Settings     : $(if ($installedConfig) { 'Configured [OK]' } else { 'Not Configured [X]' })" -ForegroundColor $(if ($installedConfig) { 'Green' } else { 'Yellow' })
+foreach ($ps in $pluginStatuses) {
+    $pLabel = if ($ps.Installed) { "Installed $($ps.Version) [OK]" } else { "NOT INSTALLED [!] (Action Required)" }
+    $pColor = if ($ps.Installed) { 'Green' } else { 'Yellow' }
+    Write-Host ("  - Plugin ({0}) : {1}" -f $ps.Name, $pLabel) -ForegroundColor $pColor
+}
 Write-Host "----------------------------------------------------------" -ForegroundColor DarkGray
 Write-Host "  - Python 3          : $(if ($hasPython) { 'Ready [OK]' } else { 'MISSING [!] (Required for delete-guard hook & Python skills)' })" -ForegroundColor $(if ($hasPython) { 'Green' } else { 'Red' })
+Write-Host "  - Node.js (>= 20)   : $(if ($nodeOk) { "Ready ($nodeVersionStr) [OK]" } elseif ($hasNode) { "OUTDATED ($nodeVersionStr) [!] (v20+ required for agy-fast)" } else { 'MISSING [!] (v20+ required for agy-fast & npx MCP)' })" -ForegroundColor $(if ($nodeOk) { 'Green' } else { 'Yellow' })
 Write-Host "  - Git               : $(if ($hasGit) { 'Ready [OK]' } else { 'MISSING [!]' })" -ForegroundColor $(if ($hasGit) { 'Green' } else { 'Yellow' })
-Write-Host "  - Node.js           : $(if ($hasNode) { 'Ready [OK]' } else { 'MISSING [!] (Required for npx MCP tools)' })" -ForegroundColor $(if ($hasNode) { 'Green' } else { 'Yellow' })
 Write-Host "  - ego-browser       : $(if ($hasEgoBrowser) { 'Ready [OK]' } else { 'NOT INSTALLED [!] (Action Required)' })" -ForegroundColor $(if ($hasEgoBrowser) { 'Green' } else { 'Yellow' })
+Write-Host "  - ripgrep (rg)      : $(if ($hasRg) { 'Ready [OK]' } else { 'Not installed (Optional - faster agy-fast search)' })" -ForegroundColor $(if ($hasRg) { 'Green' } else { 'Gray' })
 
 if (-not $hasEgoBrowser) {
     Write-Host ""
@@ -201,6 +313,41 @@ if (-not $hasEgoBrowser) {
     Write-Host "       Get-Command ego-browser" -ForegroundColor Cyan
     Write-Host "       ego-browser nodejs -e `"console.log('ego-browser ready')`"" -ForegroundColor Cyan
     Write-Host "       ego-browser skill" -ForegroundColor Cyan
+}
+
+foreach ($ps in $pluginStatuses) {
+    if (-not $ps.Installed) {
+        Write-Host ""
+        Write-Host "[!] ACTION REQUIRED: Plugin '$($ps.Name)' is not installed." -ForegroundColor Yellow
+        if ($ps.MinNode -gt 0 -and -not $nodeOk) {
+            Write-Host "    1. Install Node.js >= $($ps.MinNode) from: https://nodejs.org/" -ForegroundColor White
+        }
+        if ($ps.InstallCmd) {
+            Write-Host "    2. Run in PowerShell:" -ForegroundColor White
+            Write-Host "       $($ps.InstallCmd)" -ForegroundColor Cyan
+        }
+    } elseif ($ps.PostNote) {
+        Write-Host ""
+        Write-Host "[i] Plugin '$($ps.Name)' activation check:" -ForegroundColor Cyan
+        Write-Host "    $($ps.PostNote)" -ForegroundColor Gray
+    }
+}
+
+if (-not $hasRg) {
+    Write-Host ""
+    Write-Host "[i] Optional speed boost for agy-fast (ripgrep):" -ForegroundColor Gray
+    Write-Host "    Run: winget install BurntSushi.ripgrep.MSVC" -ForegroundColor Gray
+}
+
+if ($hasPython) {
+    $missingPyPkgs = @()
+    $checkCode = "import importlib.util; pkgs=['pypdf','openpyxl','pandas','PIL','reportlab','defusedxml','lxml']; print(','.join([p for p in pkgs if importlib.util.find_spec(p) is None]))"
+    $missingRaw = (& python -c $checkCode 2>$null)
+    if ($missingRaw) {
+        Write-Host ""
+        Write-Host "[i] Optional Python packages for pdf/pptx/xlsx skills (missing: $missingRaw):" -ForegroundColor Gray
+        Write-Host "    Run: python -m pip install pypdf openpyxl pandas pillow reportlab defusedxml lxml" -ForegroundColor Gray
+    }
 }
 
 $mcpConfigPath = Join-Path $targetConfigDir "mcp_config.json"

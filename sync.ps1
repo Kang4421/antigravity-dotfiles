@@ -2,20 +2,29 @@
 # Antigravity Dotfiles Auto Sync & Push Script
 # ==============================================================================
 
+param(
+    [switch]$NoPush
+)
+
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $OutputEncoding = [System.Text.Encoding]::UTF8
+
+Add-Type -AssemblyName Microsoft.VisualBasic
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $sourceGeminiDir = Join-Path $HOME ".gemini"
 $sourceConfigDir = Join-Path $sourceGeminiDir "config"
 $sourceSkillsDir = Join-Path $sourceConfigDir "skills"
+$sourcePluginsDir = Join-Path $sourceConfigDir "plugins"
 $sourceScriptsDir = Join-Path $sourceGeminiDir "scripts"
 $sourceConfigJson = Join-Path $sourceConfigDir "config.json"
 
 $repoSkillsDir = Join-Path $scriptDir "skills"
 $repoScriptsDir = Join-Path $scriptDir "scripts"
+$repoPluginsOverridesDir = Join-Path $scriptDir "plugins"
 $repoGeminiMd = Join-Path $scriptDir "GEMINI.md"
 $repoConfigTemplate = Join-Path $scriptDir "config.template.json"
+$repoPluginsManifest = Join-Path $scriptDir "plugins.manifest.json"
 
 # 저장소에서 의도적으로 제외하는 로컬 전용 스킬 목록
 $excludedSkills = @('culinary-master')
@@ -28,6 +37,17 @@ function Normalize-HomePaths {
     $res = $Text -replace $escapedHome, '$HOME'
     $res = $res -replace 'C:\\Users\\[^\\/\s"''`]+', '$HOME'
     return $res
+}
+
+function Send-ToRecycleBin {
+    param([string]$TargetPath)
+    if (-not (Test-Path -LiteralPath $TargetPath)) { return }
+    $resolved = (Resolve-Path -LiteralPath $TargetPath).Path
+    if (Test-Path -LiteralPath $resolved -PathType Container) {
+        [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($resolved, 'OnlyErrorDialogs', 'SendToRecycleBin')
+    } else {
+        [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($resolved, 'OnlyErrorDialogs', 'SendToRecycleBin')
+    }
 }
 
 function Resolve-EgoBrowserSkillSource {
@@ -60,7 +80,7 @@ Write-Host "  Repo   : $scriptDir" -ForegroundColor Gray
 Write-Host "----------------------------------------------------------" -ForegroundColor DarkGray
 
 # 1. 원격 저장소 최신 상태 확인 및 pull --rebase
-Write-Host "[1/5] 원격 저장소 최신 변경사항 확인 중..." -ForegroundColor Yellow
+Write-Host "[1/6] 원격 저장소 최신 변경사항 확인 중..." -ForegroundColor Yellow
 git -C $scriptDir fetch origin 2>$null
 $behind = git -C $scriptDir rev-list HEAD..origin/main --count 2>$null
 if ($behind -and [int]$behind -gt 0) {
@@ -75,7 +95,7 @@ if ($behind -and [int]$behind -gt 0) {
 }
 
 # 2. GEMINI.md 동기화 (개인 계정 경로 일반화)
-Write-Host "[2/5] GEMINI.md 전역 규칙 동기화 중..." -ForegroundColor Yellow
+Write-Host "[2/6] GEMINI.md 전역 규칙 동기화 중..." -ForegroundColor Yellow
 $sourceGeminiMd1 = Join-Path $sourceGeminiDir "GEMINI.md"
 $sourceGeminiMd2 = Join-Path $sourceConfigDir "GEMINI.md"
 $sourceGeminiMd = if (Test-Path $sourceGeminiMd2) { $sourceGeminiMd2 } else { $sourceGeminiMd1 }
@@ -95,14 +115,15 @@ if (Test-Path $sourceGeminiMd) {
     Write-Host "    [!] 경고: 로컬 GEMINI.md 파일을 찾을 수 없습니다." -ForegroundColor Red
 }
 
-# 3. 커스텀 스킬 동기화 (skills/)
-Write-Host "[3/5] 커스텀 스킬 동기화 중..." -ForegroundColor Yellow
+# 3. 커스텀 스킬 동기화 (skills/) - 삭제된 스킬 및 잔여 파일은 휴지통으로 안전 정리
+Write-Host "[3/6] 커스텀 스킬 동기화 중..." -ForegroundColor Yellow
 if (Test-Path $sourceSkillsDir) {
     if (-not (Test-Path $repoSkillsDir)) {
         New-Item -ItemType Directory -Path $repoSkillsDir -Force | Out-Null
     }
 
     $skills = Get-ChildItem -Path $sourceSkillsDir -Directory
+    $activeSkillNames = @()
     $syncedSkillsCount = 0
 
     foreach ($skill in $skills) {
@@ -116,11 +137,13 @@ if (Test-Path $sourceSkillsDir) {
             $resolvedEgo = Resolve-EgoBrowserSkillSource $skillSourcePath
             if (-not $resolvedEgo) {
                 Write-Host "    [!] 경고: ego-browser 스킬 소스를 찾을 수 없어 건너뜁니다." -ForegroundColor Yellow
+                $activeSkillNames += $skill.Name
                 continue
             }
             $skillSourcePath = $resolvedEgo
         }
 
+        $activeSkillNames += $skill.Name
         $skillDest = Join-Path $repoSkillsDir $skill.Name
         if (-not (Test-Path $skillDest)) {
             New-Item -ItemType Directory -Path $skillDest -Force | Out-Null
@@ -131,8 +154,10 @@ if (Test-Path $sourceSkillsDir) {
             $_.Extension -ne '.pyc' -and
             $_.FullName -notmatch '__pycache__'
         }
+        $expectedRelPaths = @{}
         foreach ($file in $files) {
             $relPath = $file.FullName.Substring($skillSourcePath.Length).TrimStart('\', '/')
+            $expectedRelPaths[$relPath.ToLowerInvariant()] = $true
             $destFilePath = Join-Path $skillDest $relPath
             $destFileDir = Split-Path -Parent $destFilePath
             if (-not (Test-Path $destFileDir)) {
@@ -158,15 +183,35 @@ if (Test-Path $sourceSkillsDir) {
                 }
             }
         }
+
+        # 대상 스킬 내 로컬에서 제거된 잔여 파일 휴지통 이동
+        $existingDestFiles = Get-ChildItem -Path $skillDest -Recurse -File -ErrorAction SilentlyContinue
+        foreach ($df in $existingDestFiles) {
+            $destRel = $df.FullName.Substring($skillDest.Length).TrimStart('\', '/')
+            if (-not $expectedRelPaths.ContainsKey($destRel.ToLowerInvariant())) {
+                Write-Host "    -> 제거된 스킬 파일 휴지통 이동: $($skill.Name)\$destRel" -ForegroundColor DarkYellow
+                Send-ToRecycleBin $df.FullName
+            }
+        }
         $syncedSkillsCount++
     }
+
+    # 로컬에서 제거되었거나 제외 목록에 있는 스킬 디렉터리 휴지통 이동
+    $repoSkillDirs = Get-ChildItem -Path $repoSkillsDir -Directory -ErrorAction SilentlyContinue
+    foreach ($rd in $repoSkillDirs) {
+        if ($activeSkillNames -notcontains $rd.Name) {
+            Write-Host "    -> 로컬에서 제거된 스킬 휴지통 이동: $($rd.Name)" -ForegroundColor DarkYellow
+            Send-ToRecycleBin $rd.FullName
+        }
+    }
+
     Write-Host "    -> $syncedSkillsCount 개 스킬 동기화 완료." -ForegroundColor Green
 } else {
     Write-Host "    [!] 경고: 스킬 디렉터리를 찾을 수 없습니다: $sourceSkillsDir" -ForegroundColor Red
 }
 
 # 4. 안전 스크립트 동기화 (scripts/)
-Write-Host "[4/5] 안전 삭제 스크립트 동기화 중..." -ForegroundColor Yellow
+Write-Host "[4/6] 안전 삭제 스크립트 동기화 중..." -ForegroundColor Yellow
 if (Test-Path $sourceScriptsDir) {
     if (-not (Test-Path $repoScriptsDir)) {
         New-Item -ItemType Directory -Path $repoScriptsDir -Force | Out-Null
@@ -191,7 +236,7 @@ if (Test-Path $sourceScriptsDir) {
 }
 
 # 5. Antigravity userSettings 템플릿 동기화 (config.template.json)
-Write-Host "[5/5] 전역 설정 템플릿(config.template.json) 동기화 중..." -ForegroundColor Yellow
+Write-Host "[5/6] 전역 설정 템플릿(config.template.json) 동기화 중..." -ForegroundColor Yellow
 if (Test-Path $sourceConfigJson) {
     try {
         $cfgObj = Get-Content -Path $sourceConfigJson -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -212,7 +257,69 @@ if (Test-Path $sourceConfigJson) {
     }
 }
 
-# 6. Git 변경 감지 및 자동 커밋 / 푸시
+# 6. 전역 플러그인 매니페스트 및 개인 규칙 오버라이드 동기화 (plugins.manifest.json)
+Write-Host "[6/6] 전역 플러그인 매니페스트(plugins.manifest.json) 동기화 중..." -ForegroundColor Yellow
+if (Test-Path $sourcePluginsDir) {
+    try {
+        $existingManifestMap = @{}
+        if (Test-Path $repoPluginsManifest) {
+            $existingManifest = Get-Content -Path $repoPluginsManifest -Raw -Encoding UTF8 | ConvertFrom-Json
+            foreach ($ep in $existingManifest.plugins) {
+                if ($ep.name) { $existingManifestMap[$ep.name] = $ep }
+            }
+        }
+
+        $syncedPlugins = @()
+        $pluginDirs = Get-ChildItem -Path $sourcePluginsDir -Directory -ErrorAction SilentlyContinue | Sort-Object Name
+        foreach ($pDir in $pluginDirs) {
+            $pJsonPath = Join-Path $pDir.FullName "plugin.json"
+            if (-not (Test-Path $pJsonPath)) { continue }
+
+            $pMeta = Get-Content -Path $pJsonPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            $pName = if ($pMeta.name) { $pMeta.name } else { $pDir.Name }
+            $prev = $existingManifestMap[$pName]
+
+            $entry = [ordered]@{
+                name = $pName
+                version = if ($pMeta.version) { $pMeta.version } else { "" }
+                description = if ($prev -and $prev.description) { $prev.description } elseif ($pMeta.description) { $pMeta.description } else { "" }
+                repository = if ($pMeta.repository) { $pMeta.repository } elseif ($prev -and $prev.repository) { $prev.repository } else { "" }
+                homepage = if ($pMeta.homepage) { $pMeta.homepage } elseif ($prev -and $prev.homepage) { $prev.homepage } else { "" }
+            }
+            if ($prev -and $prev.requires) { $entry["requires"] = $prev.requires }
+            if ($prev -and $prev.optionalTools) { $entry["optionalTools"] = $prev.optionalTools }
+            if ($prev -and $prev.install) {
+                $entry["install"] = $prev.install
+            } elseif ($entry.repository) {
+                $entry["install"] = [ordered]@{
+                    gitCloneFallback = "git clone $($entry.repository) `"`$env:USERPROFILE\.gemini\config\plugins\$pName`""
+                }
+            }
+            if ($prev -and $prev.postInstallNote) { $entry["postInstallNote"] = $prev.postInstallNote }
+
+            $syncedPlugins += [PSCustomObject]$entry
+
+            # 개인 규칙 오버라이드(rules/AGENTS.local.md) 존재 시 함께 백업
+            $localRuleSrc = Join-Path $pDir.FullName "rules\AGENTS.local.md"
+            if (Test-Path $localRuleSrc) {
+                $overrideDir = Join-Path $repoPluginsOverridesDir $pName
+                if (-not (Test-Path $overrideDir)) { New-Item -ItemType Directory -Path $overrideDir -Force | Out-Null }
+                $normLocalRule = Normalize-HomePaths (Get-Content -Path $localRuleSrc -Raw -Encoding UTF8)
+                [System.IO.File]::WriteAllText((Join-Path $overrideDir "AGENTS.local.md"), $normLocalRule, $utf8NoBom)
+                Write-Host "    -> 플러그인 로컬 규칙 오버라이드 동기화: $pName/AGENTS.local.md" -ForegroundColor Gray
+            }
+        }
+
+        $manifestOut = [ordered]@{ plugins = @($syncedPlugins) }
+        $manifestJsonStr = ($manifestOut | ConvertTo-Json -Depth 10) + "`n"
+        [System.IO.File]::WriteAllText($repoPluginsManifest, $manifestJsonStr, $utf8NoBom)
+        Write-Host "    -> $($syncedPlugins.Count) 개 플러그인 매니페스트 동기화 완료." -ForegroundColor Green
+    } catch {
+        Write-Host "    [!] 경고: 플러그인 매니페스트 동기화 실패: $_" -ForegroundColor Yellow
+    }
+}
+
+# 7. Git 변경 감지 및 자동 커밋 / 푸시
 Write-Host "----------------------------------------------------------" -ForegroundColor DarkGray
 Write-Host "Git 변경 사항 점검 중..." -ForegroundColor Cyan
 
@@ -221,12 +328,18 @@ if ($status) {
     Write-Host "변경된 파일 감지됨:" -ForegroundColor Magenta
     git -C $scriptDir status -s
 
+    if ($NoPush) {
+        Write-Host ""
+        Write-Host "[i] -NoPush 옵션이 지정되어 커밋 및 푸시를 생략했습니다." -ForegroundColor Yellow
+        exit 0
+    }
+
     Write-Host ""
     Write-Host "[+] 변경 파일 스테이징 중 (git add .)..." -ForegroundColor Yellow
     git -C $scriptDir add .
 
     $timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
-    $commitMsg = "auto: sync global config and skills ($timestamp)"
+    $commitMsg = "auto: sync global config, skills, and plugins ($timestamp)"
     Write-Host "[+] 커밋 생성 중: '$commitMsg'..." -ForegroundColor Yellow
     git -C $scriptDir commit -m $commitMsg
 

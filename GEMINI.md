@@ -1,4 +1,4 @@
-﻿# File Deletion Safety & Windows Recycle Bin Policy
+# File Deletion Safety & Windows Recycle Bin Policy
 
 ## 1. 파일/폴더 영구 삭제 절대 금지 (Strict Prohibition of Permanent Deletion)
 - 에이전트는 터미널(cmd, powershell)이나 스크립트 실행을 통해 파일 또는 디렉터리를 **영구 삭제하는 명령을 절대 실행해서는 안 됩니다.**
@@ -54,15 +54,15 @@ Add-Type -AssemblyName Microsoft.VisualBasic
 
 ## 2. 실사 및 사전 검증 의무 (Due Diligence & Anti-Hasty Conclusions)
 - 결론 도출 전 팩트 우선 확립: 추측으로 답변을 시작하지 마세요. 답변하기 전에 사실관계를 먼저 확인하고, 전제 조건을 검증한 뒤 결론을 내립니다.
-- 웹 검색 및 브라우징 실행 규약 (searchmode & ego-browser 하이브리드):
-  1) 기본 원칙 (속도 및 효율성): 단순 팩트체크, 공식 문서/API 스펙, 최신 뉴스 요약 등 정적 정보 탐색은 `searchmode` 스킬 및 빠른 `search_web` 도구를 기본으로 사용합니다.
+- 웹 검색 및 브라우징 실행 규약 (`search` & `ego-browser` 하이브리드):
+  1) 기본 원칙 (선참조 및 티어별 효율성): 단순 팩트체크, 공식 문서/API 스펙, 최신 뉴스 요약부터 리서치·딥 리서치까지 웹 검색이 필요할 때는 기본 `search_web`을 단독으로 호출하기 전에 `search` 스킬을 우선 참고하여 티어별 규약에 따라 실행합니다.
   2) ego-browser 우선 투입 및 자동 전환 기준 (확실성 및 실브라우징):
      - **인터랙션 필수 웹 서비스**: 대화형 폼 입력, 복합 필터/드롭다운 선택, 로그인 및 자격증명 제출, 버튼 클릭, 파일 업로드 등 사용자 상호작용이 필요한 경우
      - **다단계 심층 비교 조사**: 여러 판매처(쿠팡, 네이버쇼핑 등)나 플랫폼을 오가며 가격, 옵션, 재고 등을 다단계로 실시간 교차 검증해야 하는 경우
      - **전문 본문 파싱 및 SPA 렌더링**: 봇 차단(Cloudflare, 403)이 걸려 있거나 동적 자바스크립트로 로딩되어 일반 요청으로는 전체 본문 파싱이 불가능한 개별 웹페이지
      - **API 부재·오류 및 결과 불충분 시 자동 폴백**: 공식/조회 API가 없거나 작동하지 않을 때, 또는 기본 검색 결과의 스니펫이 피상적이거나 충분한 팩트가 나오지 않아 직접 실화면 조사가 필요할 때
      - **사용자 명시적 지시**: "ego로 찾아줘", "브라우저로 직접 확인해줘", "화면 봐줘" 등 브라우징을 직접 요구할 때
-  3) 딥 리서치/전수 조사: 대규모 딥 리서치 요구 시에는 기존 규약대로 `invoke_subagent(research)`로 위임합니다.
+  3) 딥 리서치/전수 조사: 대규모 딥 리서치 요구 시에는 `invoke_subagent(self)`로 위임합니다. (※ 내장 `research` 서브에이전트는 네트워크가 차단된 읽기 전용 샌드박스이므로 웹 딥 리서치에는 사용하지 않습니다.)
   4) ego-browser 실행 안전 수칙: Windows PowerShell 환경에서는 반드시 임시 UTF-8 `.mjs` 파일 생성 후 `ego-browser nodejs -e "await import('file:///경로.mjs')"` 형식으로 실행하고, 사용자의 기존 탭 간섭 방지를 위해 독립된 `taskSpace`를 유지합니다.
 - 도구 실패를 부존재로 호도 금지: 검색 결과가 안 나오거나 도구 호출이 실패했다고 해서 곧바로 "그런 것은 존재하지 않는다", "구현되어 있지 않다"고 성급하게 단정 짓지 마세요. 도구 실패와 대상의 부존재를 엄격히 분리하여 보고합니다.
 - 사용자 지적 시 객관적 재검증 및 소신 유지: 사용자가 오류나 맹점을 지적했을 때 감정적인 변명은 금물이나, 반대로 사용자의 지적에 무조건 영합하여 손바닥 뒤집듯 입장을 바꾸지도 마세요. 원점에서 팩트를 재조사한 뒤 틀린 부분은 즉시 바로잡되, 기존 판단이 객관적·논리적으로 타당하다면 근거를 들어 일관되게 입장을 유지하세요.
@@ -88,8 +88,8 @@ Add-Type -AssemblyName Microsoft.VisualBasic
 ## 1. 프로젝트 로컬 스코프 기본 원칙 (Local Scope by Default)
 - 스킬(Skill)이나 커스텀 에이전트(Custom Agent/Subagent)를 설치, 변환, 등록, 복사할 때는 **사용자가 명시적으로 "전역", "글로벌", "global" 등을 요구하지 않는 한 절대로 전역 설정 디렉터리에 등록하지 마십시오.**
 - 다음과 같은 전역 경로는 사용자의 명시적 지시 없이 등록하는 것이 엄격히 금지됩니다:
-  - 전역 스킬 디렉터리: `~/.gemini/config/skills/`, `C:\Users\<User>\.gemini\config\skills\`
-  - 홈 디렉터리 스킬/에이전트: `~/.agents/`, `C:\Users\<User>\.agents\`
+  - 전역 스킬 디렉터리: `~/.gemini/config/skills/`, `$HOME\.gemini\config\skills\`
+  - 홈 디렉터리 스킬/에이전트: `~/.agents/`, `$HOME\.agents\`
   - 전역 에이전트 디렉터리: `~/.gemini/config/agents/`
 - 모든 스킬과 커스텀 에이전트는 무조건 현재 작업 중인 **프로젝트 루트의 로컬 스코프**에 등록해야 합니다:
   - **프로젝트 스킬**: `<프로젝트_루트>/.agents/skills/<skill-name>/SKILL.md`
@@ -102,5 +102,4 @@ Add-Type -AssemblyName Microsoft.VisualBasic
 
 ## 3. 중복 전역 복사 및 오버 엔지니어링 절대 금지
 - "어디서든 실행되게 하겠다"는 명목으로 전역 디렉터리와 로컬 디렉터리에 동시 복사(`Copy-Item`)하거나 전역 환경을 오염시키는 행위를 엄격히 금지합니다.
-
 

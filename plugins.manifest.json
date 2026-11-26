@@ -1,0 +1,27 @@
+{
+    "plugins":  [
+                    {
+                        "name":  "agy-fast",
+                        "version":  "0.3.1",
+                        "description":  "Latency, token-quota \u0026 tool-call accelerator plugin for Google Antigravity (batch_search, apply_edits, read_slices, quick_outline, run_checks, SessionStart snapshot)",
+                        "repository":  "https://github.com/INK-Q/agy-fast",
+                        "homepage":  "https://github.com/INK-Q/agy-fast",
+                        "requires":  {
+                                         "nodeMinMajor":  20
+                                     },
+                        "optionalTools":  [
+                                              {
+                                                  "name":  "ripgrep",
+                                                  "command":  "rg",
+                                                  "installHint":  "winget install BurntSushi.ripgrep.MSVC"
+                                              }
+                                          ],
+                        "install":  {
+                                        "windowsPowershell":  "irm https://raw.githubusercontent.com/INK-Q/agy-fast/main/install.ps1 | iex",
+                                        "gitCloneFallback":  "git clone https://github.com/INK-Q/agy-fast.git \"$env:USERPROFILE\\.gemini\\config\\plugins\\agy-fast\"",
+                                        "doctorCommand":  "node \"$env:USERPROFILE\\.gemini\\config\\plugins\\agy-fast\\scripts\\install.mjs\" doctor"
+                                    },
+                        "postInstallNote":  "Antigravity Desktop 2.0 / IDE에서 Customizations -\u003e Installed 메뉴를 열어 agy-fast 활성화를 확인하고 새 세션을 시작하십시오."
+                    }
+                ]
+}
