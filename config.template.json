@@ -32,8 +32,8 @@
                                                                   ]
                                                     },
                          "nonWorkspaceFileAccessPolicy":  "AGENT_SETTING_POLICY_ALLOW",
-                         "orchestratorExecutorModel":  "MODEL_PLACEHOLDER_M525",
-                         "orchestratorModel":  "MODEL_PLACEHOLDER_M532",
+                         "orchestratorExecutorModel":  "MODEL_PLACEHOLDER_M526",
+                         "orchestratorModel":  "MODEL_PLACEHOLDER_M533",
                          "permissionGrantsV2Migrated":  true,
                          "queuedMessageDeliveryStrategy":  "MESSAGE_DELIVERY_STRATEGY_WHEN_IDLE",
                          "sandboxEnabledAtV2Migration":  false,

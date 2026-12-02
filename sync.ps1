@@ -21,6 +21,7 @@ $sourceConfigJson = Join-Path $sourceConfigDir "config.json"
 
 $repoSkillsDir = Join-Path $scriptDir "skills"
 $repoScriptsDir = Join-Path $scriptDir "scripts"
+$repoHooksJson = Join-Path $scriptDir "hooks.json"
 $repoPluginsOverridesDir = Join-Path $scriptDir "plugins"
 $repoGeminiMd = Join-Path $scriptDir "GEMINI.md"
 $repoConfigTemplate = Join-Path $scriptDir "config.template.json"
@@ -152,6 +153,7 @@ if (Test-Path $sourceSkillsDir) {
         $files = Get-ChildItem -Path $skillSourcePath -Recurse -File | Where-Object {
             $_.Extension -ne '.bak' -and
             $_.Extension -ne '.pyc' -and
+            $_.Name -ne '.ego-managed-skill' -and
             $_.FullName -notmatch '__pycache__'
         }
         $expectedRelPaths = @{}
@@ -233,6 +235,19 @@ if (Test-Path $sourceScriptsDir) {
         }
     }
     Write-Host "    -> 안전 스크립트 동기화 완료." -ForegroundColor Green
+}
+
+# 4-1. hooks.json 가드 훅 동기화 (동적 경로 플레이스홀더 치환)
+$sourceHooksJson1 = Join-Path $sourceConfigDir "hooks.json"
+$sourceHooksJson2 = Join-Path $sourceGeminiDir "hooks.json"
+$sourceHooksJson = if (Test-Path $sourceHooksJson1) { $sourceHooksJson1 } elseif (Test-Path $sourceHooksJson2) { $sourceHooksJson2 } else { $null }
+if ($sourceHooksJson) {
+    $hooksRaw = Get-Content -Path $sourceHooksJson -Raw -Encoding UTF8
+    $escapedSourceScriptsDir = [regex]::Escape(($sourceScriptsDir -replace '\\', '\\'))
+    $hooksNormalized = $hooksRaw -replace $escapedSourceScriptsDir, '{{SCRIPTS_DIR}}'
+    $hooksNormalized = $hooksNormalized -replace 'C:\\\\Users\\\\[^\\\\/\s"''`]+\\\\\.gemini\\\\scripts', '{{SCRIPTS_DIR}}'
+    [System.IO.File]::WriteAllText($repoHooksJson, $hooksNormalized, $utf8NoBom)
+    Write-Host "    -> hooks.json 동기화 및 경로 플레이스홀더 정규화 완료." -ForegroundColor Green
 }
 
 # 5. Antigravity userSettings 템플릿 동기화 (config.template.json)
@@ -342,6 +357,13 @@ if ($status) {
     $commitMsg = "auto: sync global config, skills, and plugins ($timestamp)"
     Write-Host "[+] 커밋 생성 중: '$commitMsg'..." -ForegroundColor Yellow
     git -C $scriptDir commit -m $commitMsg
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host ""
+        Write-Host "==========================================================" -ForegroundColor Red
+        Write-Host "  [오류] Git commit 중 문제가 발생했습니다." -ForegroundColor Red
+        Write-Host "==========================================================" -ForegroundColor Red
+        exit 1
+    }
 
     Write-Host "[+] 원격 저장소 푸시 중 (git push origin main)..." -ForegroundColor Yellow
     $pushResult = git -C $scriptDir push origin main 2>&1
@@ -356,6 +378,7 @@ if ($status) {
         Write-Host "  [오류] Git push 중 문제가 발생했습니다:" -ForegroundColor Red
         Write-Host $pushResult -ForegroundColor Red
         Write-Host "==========================================================" -ForegroundColor Red
+        exit 1
     }
 } else {
     Write-Host ""
