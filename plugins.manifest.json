@@ -22,13 +22,6 @@
                                         "doctorCommand":  "node \"$env:USERPROFILE\\.gemini\\config\\plugins\\agy-fast\\scripts\\install.mjs\" doctor"
                                     },
                         "postInstallNote":  "Antigravity Desktop 2.0 / IDE에서 Customizations -\u003e Installed 메뉴를 열어 agy-fast 활성화를 확인하고 새 세션을 시작하십시오."
-                    },
-                    {
-                        "name":  "cad",
-                        "version":  "0.6.6",
-                        "description":  "3D mechanical \u0026 electrical CAD, PCB layout, FEA, CFD, thermal, and circuit simulation with an interactive 3D STEP/STL/GLB viewer. Build parametric parts and assemblies, run real physics solvers, and automate DFM checks.",
-                        "repository":  "",
-                        "homepage":  ""
                     }
                 ]
 }
