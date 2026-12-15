@@ -2,7 +2,7 @@
     "plugins":  [
                     {
                         "name":  "agy-fast",
-                        "version":  "0.3.4",
+                        "version":  "0.3.5",
                         "description":  "Latency, token-quota \u0026 tool-call accelerator plugin for Google Antigravity (batch_search, apply_edits, read_slices, quick_outline, run_checks, SessionStart snapshot)",
                         "repository":  "https://github.com/INK-Q/agy-fast",
                         "homepage":  "https://github.com/INK-Q/agy-fast",
